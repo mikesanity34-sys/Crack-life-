@@ -1,0 +1,48 @@
+name: Build Crack-Life APKs
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mod: [cracklife, clcampaign]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract source zip
+        run: |
+          shopt -s nullglob
+          for z in *.zip; do unzip -q -o "$z" -d src; done
+          test -f "src/${{ matrix.mod }}/android/gradlew" || { echo "::error::Upload cracklife_android_src.zip to the repo root"; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;26.1.10909125" "cmake;3.22.1" "platforms;android-34"
+
+      - name: Build APK
+        working-directory: src/${{ matrix.mod }}/android
+        run: bash gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Check native libraries
+        run: |
+          apk=src/${{ matrix.mod }}/android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$apk" | grep 'lib/'
+          test "$(unzip -Z1 "$apk" | grep -c '^lib/arm64-v8a/.*\.so$')" -ge 2
+          mkdir -p dist
+          cp "$apk" "dist/${{ matrix.mod }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.mod }}-apk
+          path: dist/${{ matrix.mod }}.apk
